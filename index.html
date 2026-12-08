@@ -312,18 +312,35 @@ async function start(){
       if (res !== 'granted') $('startHint').textContent = 'Compass blocked: the arrow will assume your phone faces north.';
     }
   }catch(e){}
+  removeEventListener('deviceorientationabsolute', onOrient); removeEventListener('deviceorientation', onOrient);
   if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', onOrient);
   else addEventListener('deviceorientation', onOrient);
   if (!navigator.geolocation){ $('startHint').innerHTML = '<span class="warn">This browser has no location support.</span>'; return; }
-  navigator.geolocation.watchPosition(p => {
+  if (!framing){ framing = true; requestAnimationFrame(frame); }
+  watchLoc(true);
+}
+let watchId = null, framing = false;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isMac = !isIOS && /Macintosh/.test(navigator.userAgent);
+function denyHelp(){
+  if (isIOS) return 'iPhone: Settings › Privacy & Security › Location Services › turn it ON, then scroll to <b>Safari Websites</b> › "While Using the App". Then in Safari tap <b>aA</b> in the address bar › Website Settings › Location › Allow. Then reload.';
+  if (isMac) return 'Mac: System Settings › Privacy & Security › Location Services › turn on for your browser. In Chrome also click the icon left of the address › Location › Allow. Then reload.';
+  return 'Allow location for this site in your browser settings, then reload.';
+}
+function watchLoc(high){
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  $('startHint').textContent = high ? 'Getting your location…' : 'Trying a rougher location fix…';
+  watchId = navigator.geolocation.watchPosition(p => {
     me = {lat: p.coords.latitude, lon: p.coords.longitude};
     $('start').style.display = 'none';
     loadShops(false); update();
   }, err => {
+    if (me) return; // keep going with the last fix
+    if (err.code !== 1 && high){ watchLoc(false); return; } // timeout/unavailable → retry low accuracy
     $('start').style.display = 'flex';
-    $('startHint').innerHTML = '<span class="warn">Location blocked. Allow it in Settings › Safari › Location (or your browser), then tap Start.</span>';
-  }, {enableHighAccuracy: true, maximumAge: 5000, timeout: 20000});
-  requestAnimationFrame(frame);
+    const why = err.code === 1 ? 'Location permission denied.' : err.code === 3 ? 'Location timed out.' : 'Location unavailable.';
+    $('startHint').innerHTML = `<span class="warn">${why} (code ${err.code}: ${esc(err.message)})<br>${err.code === 1 ? denyHelp() : 'Go near a window or outside, check Location Services is on, then tap Start.'}</span>`;
+  }, {enableHighAccuracy: high, maximumAge: high ? 5000 : 60000, timeout: high ? 15000 : 30000});
 }
 
 /* ---------- UI wiring ---------- */
