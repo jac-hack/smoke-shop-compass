@@ -208,7 +208,7 @@ async function loadOSM(){
   for (let attempt = 0; attempt < 4; attempt++){
     for (const url of MIRRORS){
       try{
-        $('name').textContent = 'Downloading shop list…' + (attempt ? ` (retry ${attempt})` : '');
+        if (!shops.length) $('name').textContent = 'Downloading shop list…' + (attempt ? ` (retry ${attempt})` : '');
         const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(Q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
         const j = await r.json();
         if (!j.elements || !j.elements.length) continue;
@@ -233,6 +233,17 @@ async function fromOSM(cat){
     id: 'osm' + r[0], cat, src: 'OSM', lat: r[2], lon: r[3],
     name: r[4] || (cat === 'smoke' ? 'Smoke shop' : 'Liquor store'), addr: r[5] || '', open: null
   }));
+}
+/* Hand-collected list bundled with the app (Jerusalem + Herzliya) */
+let extraAll = null;
+async function fromExtra(cat){
+  if (!extraAll){
+    try{ const r = await fetch('extra-shops.json?d=' + new Date().toISOString().slice(0, 10)); extraAll = r.ok ? (await r.json()).shops : []; store.set('extraCache', extraAll); }
+    catch(e){ extraAll = store.get('extraCache', []); }
+  }
+  const want = cat === 'smoke' ? 's' : 'l';
+  return extraAll.filter(r => r[1] === want).map(r => ({id: 'x' + r[0], cat, src: 'List', lat: r[2], lon: r[3],
+    name: r[4] || (cat === 'smoke' ? 'Smoke shop' : 'Liquor store'), addr: r[5] || '', open: null}));
 }
 async function fromGoogle(cat, p){
   const key = store.get('gkey', '');
@@ -262,7 +273,7 @@ async function fromGoogle(cat, p){
 function merge(list){
   const keep = [];
   // Google first so its open/closed info wins over OSM duplicates
-  const rank = x => x.src === 'Mine' ? 0 : x.src === 'Google' ? 1 : 2;
+  const rank = x => x.src === 'Mine' ? 0 : x.src === 'Google' ? 1 : x.src === 'List' ? 2 : 3;
   list.sort((a, b) => rank(a) - rank(b));
   for (const s of list){
     if (keep.some(k => k.id === s.id || dist(k, s) < 35)) continue;
@@ -270,20 +281,32 @@ function merge(list){
   }
   return keep;
 }
+async function showQuick(){
+  const cats = mode === 'both' ? ['smoke', 'liquor'] : [mode];
+  const q = [].concat(...await Promise.all(cats.map(c => fromExtra(c))), myShops().filter(m => cats.includes(m.cat)));
+  shops = merge(q); update();
+}
+function lastModeAtStart(cats){ return cats.length === 2 ? 'both' : cats[0]; }
 async function loadShops(force){
-  if (!me || fetching) return;
+  if (!me) return;
+  if (fetching){ pendingReload = true; showQuick(); return; }
   if (!force && lastFetch && dist(lastFetch, me) < 400 && lastFetch.mode === mode) return;
   fetching = true; srcNote = '';
   if (!shops.length) $('name').textContent = 'Looking for shops…';
   const cats = mode === 'both' ? ['smoke', 'liquor'] : [mode];
   const p = {...me};
-  const res = await Promise.all(cats.flatMap(c => [fromOSM(c), fromGoogle(c, p)]));
-  const all = [].concat(...res, myShops().filter(m => cats.includes(m.cat)));
-  shops = merge(all);
+  const mine = myShops().filter(m => cats.includes(m.cat));
+  // 1) instant: built-in list + my shops
+  const quick = [].concat(...await Promise.all(cats.map(c => fromExtra(c))), mine);
+  shops = merge(quick); update();
+  // 2) slower: OpenStreetMap download + Google (if a key is set), merged in when they arrive
+  const slow = [].concat(...await Promise.all(cats.flatMap(c => [fromOSM(c), fromGoogle(c, p)])));
+  if (pendingReload || mode !== lastModeAtStart(cats)) { fetching = false; pendingReload = false; loadShops(true); return; }
+  shops = merge(quick.concat(slow));
   lastFetch = {...p, mode};
   fetching = false;
-  const g = shops.filter(s => s.src === 'Google').length;
-  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.filter(x => x.src === 'Mine').length} yours, ${shops.length - g - shops.filter(x => x.src === 'Mine').length} from OpenStreetMap${osmUpdated ? ' (list from ' + osmUpdated.slice(0, 10) + ')' : ''}. ${srcNote}`;
+  const cnt = src => shops.filter(x => x.src === src).length;
+  $('srcInfo').textContent = `${shops.length} shops loaded · ${cnt('Google')} from Google, ${cnt('Mine')} yours, ${cnt('List')} from the built-in list, ${cnt('OSM')} from OpenStreetMap${osmUpdated ? ' (list from ' + osmUpdated.slice(0, 10) + ')' : ''}. ${srcNote}`;
   update();
 }
 
@@ -367,7 +390,7 @@ async function start(){
   if (!framing){ framing = true; requestAnimationFrame(frame); }
   watchLoc(true);
 }
-let watchId = null, framing = false;
+let watchId = null, framing = false, pendingReload = false;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
 const isMac = !isIOS && /Macintosh/.test(navigator.userAgent);
 function denyHelp(){
