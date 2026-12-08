@@ -180,8 +180,30 @@ async function loadOSM(){
       return osmAll;
     }catch(e){}
   }
-  const c = store.get('osmCache', null);          // offline / both failed: last good copy
-  if (c){ osmAll = c.shops; osmUpdated = c.updated + ' (cached)'; return osmAll; }
+  const c = store.get('osmCache', null);
+  if (c && Date.now() - (c.fetchedAt || 0) < 7*864e5){ osmAll = c.shops; osmUpdated = c.updated + ' (cached)'; return osmAll; }
+  // No snapshot file: download all of Israel once from public Overpass (retry across mirrors), then cache for a week.
+  const Q = '[out:json][timeout:90];nwr["shop"~"^(tobacco|e-cigarette|hookah|alcohol|wine|beverages)$"](29.4,34.2,33.4,35.95);out center tags;';
+  const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+  for (let attempt = 0; attempt < 4; attempt++){
+    for (const url of MIRRORS){
+      try{
+        $('name').textContent = 'Downloading shop list…' + (attempt ? ` (retry ${attempt})` : '');
+        const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(Q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
+        const j = await r.json();
+        if (!j.elements || !j.elements.length) continue;
+        const shopsArr = j.elements.map(e => { const t = e.tags || {};
+          return [e.type[0] + e.id, /^(tobacco|e-cigarette|hookah)$/.test(t.shop) ? 's' : 'l', e.lat ?? e.center?.lat, e.lon ?? e.center?.lon,
+            t.name || t['name:he'] || t['name:en'] || '', [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ')]; })
+          .filter(x => x[2] != null);
+        const snap = {updated: new Date().toISOString().slice(0, 10), shops: shopsArr, fetchedAt: Date.now()};
+        store.set('osmCache', snap); osmAll = snap.shops; osmUpdated = snap.updated;
+        return osmAll;
+      }catch(e){}
+    }
+    await new Promise(r => setTimeout(r, 3000 * (attempt + 1)));
+  }
+  if (c){ osmAll = c.shops; osmUpdated = c.updated + ' (old cache)'; return osmAll; }
   srcNote = 'Could not load the shop list.';
   return [];
 }
