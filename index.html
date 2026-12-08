@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Nearest Compass</title>
+<meta name="theme-color" content="#0b0b0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Compass">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#0b0b0d;--card:#17171b;--line:#2a2a31;--ink:#f4f1ea;--dim:#8d8a94;--smoke:#ff6a2b;--liquor:#c9a2ff;--ok:#3ddc84;--acc:var(--smoke)}
+body[data-mode=liquor]{--acc:var(--liquor)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 12px);user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.top{display:flex;align-items:center;gap:8px;padding-top:12px}
+.seg{flex:1;display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);border-radius:12px;padding:3px}
+.seg button{padding:10px 4px;border-radius:9px;font-size:14px;font-weight:600;color:var(--dim)}
+.seg button.on{background:#2b2b33;color:var(--ink)}
+.gear{width:44px;height:44px;border-radius:12px;background:var(--card);font-size:20px}
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:0}
+.dial{position:relative;width:min(78vw,340px);aspect-ratio:1}
+.dial svg{position:absolute;inset:0;width:100%;height:100%}
+#ring{transition:stroke .25s}
+.dist{font-size:clamp(44px,14vw,64px);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
+.name{font-size:19px;font-weight:650;text-align:center;max-width:90vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{font-size:14px;color:var(--dim);text-align:center;min-height:20px}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;margin-left:6px;vertical-align:1px}
+.badge.open{background:#173d27;color:var(--ok)}.badge.closed{background:#3d1717;color:#ff6b6b}
+.go{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;width:100%}
+.go button,.go a{display:flex;align-items:center;justify-content:center;height:50px;border-radius:14px;background:var(--card);color:var(--ink);text-decoration:none;font-weight:650;font-size:15px}
+.go .waze{background:var(--acc);color:#111}
+.overlay{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:32px;text-align:center;z-index:5}
+.overlay h1{font-size:34px;line-height:1.05;margin:0}
+.overlay p{color:var(--dim);margin:0;max-width:320px}
+.big{height:56px;padding:0 32px;border-radius:16px;background:var(--acc);color:#111;font-weight:800;font-size:18px}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:75vh;overflow:auto;background:var(--card);border-radius:20px 20px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);transform:translateY(105%);transition:transform .25s;z-index:4;box-shadow:0 -10px 40px #000a}
+.sheet.show{transform:none}
+.sheet h2{margin:0 0 10px;font-size:18px}
+.row{display:flex;align-items:center;gap:10px;width:100%;padding:12px 4px;border-bottom:1px solid var(--line);text-align:left}
+.row .n{flex:1;min-width:0}.row .n b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n small{color:var(--dim)}
+.row .d{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+label{display:block;margin:14px 0 6px;font-size:14px;color:var(--dim)}
+input[type=text]{width:100%;height:46px;border-radius:12px;border:1px solid var(--line);background:#0f0f12;color:var(--ink);padding:0 12px;font-size:16px}
+.tog{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
+.tog input{width:22px;height:22px;accent-color:var(--acc)}
+.hint{font-size:13px;color:var(--dim);margin-top:8px}
+.warn{color:#ffb35c}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-mode="smoke">
+
+<div class="top">
+  <div class="seg" id="seg">
+    <button data-m="smoke" class="on">Smoke</button>
+    <button data-m="liquor">Liquor</button>
+    <button data-m="both">Both</button>
+  </div>
+  <button class="gear" id="gearBtn" aria-label="Settings">⚙︎</button>
+</div>
+
+<div class="stage">
+  <div class="dial">
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle id="ring" cx="100" cy="100" r="94" fill="none" stroke="#2a2a31" stroke-width="4"/>
+      <g id="rose">
+        <g id="ticks"></g>
+        <text x="100" y="26" text-anchor="middle" fill="#ff5a4a" font-size="14" font-weight="800">N</text>
+        <text x="178" y="105" text-anchor="middle" fill="#8d8a94" font-size="11" font-weight="700">E</text>
+        <text x="100" y="184" text-anchor="middle" fill="#8d8a94" font-size="11" font-weight="700">S</text>
+        <text x="22" y="105" text-anchor="middle" fill="#8d8a94" font-size="11" font-weight="700">W</text>
+      </g>
+      <g id="needle">
+        <polygon points="100,30 113,104 100,96 87,104" fill="var(--acc)"/>
+        <polygon points="100,170 108,108 100,112 92,108" fill="#3a3a44"/>
+        <circle cx="100" cy="100" r="7" fill="#f4f1ea"/>
+      </g>
+    </svg>
+  </div>
+  <div class="dist" id="dist">—</div>
+  <div class="name" id="name">Finding you…</div>
+  <div class="meta" id="meta"></div>
+</div>
+
+<div class="go">
+  <a class="waze" id="wazeBtn" href="#" target="_blank" rel="noopener">Waze</a>
+  <a id="gmapBtn" href="#" target="_blank" rel="noopener">Maps</a>
+  <button id="listBtn">List</button>
+</div>
+
+<div class="overlay" id="start">
+  <h1>Point me to<br>the nearest shop</h1>
+  <p>Smoke shops, vape shops and liquor stores across Israel. Needs your location and compass.</p>
+  <button class="big" id="startBtn">Start</button>
+  <p class="hint" id="startHint"></p>
+</div>
+
+<div class="sheet" id="listSheet">
+  <h2>Nearby</h2>
+  <div id="list"></div>
+  <p class="hint">Tap a shop to point at it. Tap the dial to go back to the nearest.</p>
+</div>
+
+<div class="sheet" id="setSheet">
+  <h2>Settings</h2>
+  <div class="tog"><span>Skip shops known to be closed</span><input type="checkbox" id="skipClosed" checked></div>
+  <div class="tog"><span>Use Google Places</span><input type="checkbox" id="useGoogle" checked></div>
+  <label for="gkey">Google Places API key (stays on this phone only)</label>
+  <input type="text" id="gkey" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="hint">Without a key, only OpenStreetMap is used. It's free, but Israeli shop coverage there is patchy.</p>
+  <p class="hint" id="srcInfo"></p>
+  <button class="big" id="refreshBtn" style="width:100%;margin-top:14px">Refresh shops</button>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('nc_'+k); return v===null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('nc_'+k, JSON.stringify(v)); }catch(e){} }
+};
+
+/* ---------- categories ---------- */
+const CATS = {
+  smoke: {
+    color: '#ff6a2b',
+    osm: '^(tobacco|e-cigarette|hookah)$',
+    google: ['smoke shop', 'vape shop', 'טבק וסיגריות', 'סיגריות אלקטרוניות']
+  },
+  liquor: {
+    color: '#c9a2ff',
+    osm: '^(alcohol|wine|beverages)$',
+    google: ['liquor store', 'חנות משקאות חריפים', 'wine shop']
+  }
+};
+
+/* ---------- state ---------- */
+let mode = store.get('mode', 'smoke');
+let me = null, heading = null, shops = [], target = null, pinned = null;
+let lastFetch = null, fetching = false, shown = 0, lastBuzz = 0, srcNote = '';
+
+/* ---------- geo math ---------- */
+const R = 6371000, rad = d => d*Math.PI/180, deg = r => r*180/Math.PI;
+function dist(a, b){
+  const dLat = rad(b.lat-a.lat), dLon = rad(b.lon-a.lon);
+  const h = Math.sin(dLat/2)**2 + Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function bearing(a, b){
+  const y = Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat))*Math.sin(rad(b.lat)) - Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+}
+const fmt = m => m < 1000 ? Math.round(m/5)*5 + ' m' : (m/1000).toFixed(m < 10000 ? 1 : 0) + ' km';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- data sources ---------- */
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function fromOSM(cat, p, radius){
+  const q = `[out:json][timeout:20];nwr["shop"~"${CATS[cat].osm}"](around:${radius},${p.lat},${p.lon});out center tags;`;
+  for (const url of OVERPASS){
+    try{
+      const r = await fetch(url, {method:'POST', body:'data='+encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+      if (!r.ok) continue;
+      const j = await r.json();
+      return j.elements.map(e => ({
+        id: 'osm'+e.type+e.id, cat, src: 'OSM',
+        lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon,
+        name: e.tags?.name || e.tags?.['name:he'] || e.tags?.['name:en'] || (cat==='smoke' ? 'Smoke shop' : 'Liquor store'),
+        addr: [e.tags?.['addr:street'], e.tags?.['addr:housenumber']].filter(Boolean).join(' '),
+        open: null
+      })).filter(s => s.lat != null);
+    }catch(e){}
+  }
+  return [];
+}
+async function fromGoogle(cat, p){
+  const key = store.get('gkey', '');
+  if (!key || !store.get('useGoogle', true)) return [];
+  const out = [];
+  await Promise.all(CATS[cat].google.map(async text => {
+    try{
+      const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-Goog-Api-Key': key,
+          'X-Goog-FieldMask': 'places.id,places.displayName,places.location,places.shortFormattedAddress,places.currentOpeningHours.openNow,places.businessStatus'},
+        body: JSON.stringify({textQuery: text, rankPreference: 'DISTANCE', pageSize: 20, regionCode: 'IL',
+          locationBias: {circle: {center: {latitude: p.lat, longitude: p.lon}, radius: 5000}}})
+      });
+      const j = await r.json();
+      if (j.error){ srcNote = 'Google error: ' + j.error.message; return; }
+      for (const g of j.places || []){
+        if (g.businessStatus && g.businessStatus !== 'OPERATIONAL') continue;
+        out.push({id: 'g'+g.id, cat, src: 'Google', lat: g.location.latitude, lon: g.location.longitude,
+          name: g.displayName?.text || 'Shop', addr: g.shortFormattedAddress || '',
+          open: g.currentOpeningHours ? !!g.currentOpeningHours.openNow : null});
+      }
+    }catch(e){ srcNote = 'Google request failed'; }
+  }));
+  return out;
+}
+function merge(list){
+  const keep = [];
+  // Google first so its open/closed info wins over OSM duplicates
+  list.sort((a, b) => (a.src === 'Google' ? 0 : 1) - (b.src === 'Google' ? 0 : 1));
+  for (const s of list){
+    if (keep.some(k => k.id === s.id || dist(k, s) < 35)) continue;
+    keep.push(s);
+  }
+  return keep;
+}
+async function loadShops(force){
+  if (!me || fetching) return;
+  if (!force && lastFetch && dist(lastFetch, me) < 400 && lastFetch.mode === mode) return;
+  fetching = true; srcNote = '';
+  if (!shops.length) $('name').textContent = 'Looking for shops…';
+  const cats = mode === 'both' ? ['smoke', 'liquor'] : [mode];
+  const p = {...me};
+  let all = [];
+  for (const radius of [3000, 10000, 30000]){
+    const res = await Promise.all(cats.flatMap(c => [fromOSM(c, p, radius), radius === 3000 ? fromGoogle(c, p) : Promise.resolve([])]));
+    all = all.concat(...res);
+    if (merge(all.slice()).length >= 3) break;
+  }
+  shops = merge(all);
+  lastFetch = {...p, mode};
+  fetching = false;
+  const g = shops.filter(s => s.src === 'Google').length;
+  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.length - g} from OpenStreetMap. ${srcNote}`;
+  update();
+}
+
+/* ---------- picking + render ---------- */
+function pick(){
+  if (!me || !shops.length) return null;
+  if (pinned){ const p = shops.find(s => s.id === pinned); if (p) return p; pinned = null; }
+  const skip = store.get('skipClosed', true);
+  const ranked = shops.map(s => ({s, d: dist(me, s)})).sort((a, b) => a.d - b.d);
+  const open = skip ? ranked.find(x => x.s.open !== false) : ranked[0];
+  return (open || ranked[0]).s;
+}
+function update(){
+  target = pick();
+  if (!me){ return; }
+  if (!target){
+    $('dist').textContent = '—';
+    $('name').textContent = fetching ? 'Looking for shops…' : 'No shops found nearby';
+    $('meta').textContent = fetching ? '' : 'Try "Both", or add a Google key in settings';
+    return;
+  }
+  const d = dist(me, target);
+  $('dist').textContent = fmt(d);
+  $('name').textContent = target.name;
+  $('meta').innerHTML = esc(target.addr || target.src) +
+    (target.open === true ? '<span class="badge open">Open</span>' : target.open === false ? '<span class="badge closed">Closed</span>' : '') +
+    (pinned ? ' · pinned' : '');
+  $('wazeBtn').href = `https://waze.com/ul?ll=${target.lat},${target.lon}&navigate=yes`;
+  $('gmapBtn').href = `https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lon}&travelmode=walking`;
+}
+
+/* ---------- compass drawing (smoothed) ---------- */
+const ticks = [];
+for (let i = 0; i < 72; i++){
+  const a = i*5, big = a % 30 === 0, r1 = big ? 78 : 83;
+  const x1 = 100 + r1*Math.sin(rad(a)), y1 = 100 - r1*Math.cos(rad(a));
+  const x2 = 100 + 89*Math.sin(rad(a)), y2 = 100 - 89*Math.cos(rad(a));
+  ticks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${big ? '#8d8a94' : '#3a3a44'}" stroke-width="${big ? 2 : 1}"/>`);
+}
+$('ticks').innerHTML = ticks.join('');
+let shownRose = 0;
+function frame(){
+  if (heading != null){
+    const roseGoal = -heading;
+    shownRose += ((((roseGoal - shownRose) % 360) + 540) % 360 - 180) * 0.2;
+    $('rose').setAttribute('transform', `rotate(${shownRose} 100 100)`);
+  }
+  if (me && target){
+    const goal = bearing(me, target) - (heading ?? 0);
+    shown += ((((goal - shown) % 360) + 540) % 360 - 180) * 0.2;
+    $('needle').setAttribute('transform', `rotate(${shown} 100 100)`);
+    const off = Math.abs(((shown % 360) + 540) % 360 - 180);
+    const aligned = heading != null && off > 168;
+    $('ring').setAttribute('stroke', aligned ? '#3ddc84' : '#2a2a31');
+    if (aligned && Date.now() - lastBuzz > 2500 && navigator.vibrate){ navigator.vibrate(25); lastBuzz = Date.now(); }
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- sensors ---------- */
+function onOrient(e){
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;          // iOS
+  else if (e.absolute && e.alpha != null) h = 360 - e.alpha;                            // Android
+  if (h == null) return;
+  const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  heading = (h + so + 360) % 360;
+}
+async function start(){
+  $('startHint').textContent = '';
+  try{
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function'){
+      const res = await DeviceOrientationEvent.requestPermission();
+      if (res !== 'granted') $('startHint').textContent = 'Compass blocked: the arrow will assume your phone faces north.';
+    }
+  }catch(e){}
+  if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', onOrient);
+  else addEventListener('deviceorientation', onOrient);
+  if (!navigator.geolocation){ $('startHint').innerHTML = '<span class="warn">This browser has no location support.</span>'; return; }
+  navigator.geolocation.watchPosition(p => {
+    me = {lat: p.coords.latitude, lon: p.coords.longitude};
+    $('start').style.display = 'none';
+    loadShops(false); update();
+  }, err => {
+    $('start').style.display = 'flex';
+    $('startHint').innerHTML = '<span class="warn">Location blocked. Allow it in Settings › Safari › Location (or your browser), then tap Start.</span>';
+  }, {enableHighAccuracy: true, maximumAge: 5000, timeout: 20000});
+  requestAnimationFrame(frame);
+}
+
+/* ---------- UI wiring ---------- */
+function setMode(m){
+  mode = m; store.set('mode', m); pinned = null;
+  document.body.dataset.mode = m === 'both' ? 'smoke' : m;
+  for (const b of $('seg').children) b.classList.toggle('on', b.dataset.m === m);
+  shops = []; update(); loadShops(true);
+}
+$('seg').addEventListener('click', e => { const m = e.target.dataset.m; if (m) setMode(m); });
+$('startBtn').addEventListener('click', start);
+function closeSheets(){ $('listSheet').classList.remove('show'); $('setSheet').classList.remove('show'); }
+$('listBtn').addEventListener('click', () => {
+  if (!me) return;
+  const rows = shops.map(s => ({s, d: dist(me, s)})).sort((a, b) => a.d - b.d).slice(0, 25);
+  $('list').innerHTML = rows.length ? rows.map(({s, d}) => `
+    <button class="row" data-id="${esc(s.id)}">
+      <span class="dot" style="background:${CATS[s.cat].color}"></span>
+      <span class="n"><b>${esc(s.name)}</b><small>${esc(s.addr || s.src)}${s.open === false ? ' · closed' : s.open ? ' · open' : ''}</small></span>
+      <span class="d">${fmt(d)}</span>
+    </button>`).join('') : '<p class="hint">Nothing loaded yet.</p>';
+  $('listSheet').classList.add('show');
+});
+$('list').addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; pinned = r.dataset.id; closeSheets(); update(); });
+$('gearBtn').addEventListener('click', () => $('setSheet').classList.add('show'));
+document.querySelector('.dial').addEventListener('click', () => { if (pinned){ pinned = null; update(); } else closeSheets(); });
+document.querySelector('.stage').addEventListener('click', e => { if (!e.target.closest('.dial')) closeSheets(); });
+$('gkey').value = store.get('gkey', '');
+$('gkey').addEventListener('change', e => { store.set('gkey', e.target.value.trim()); loadShops(true); });
+$('skipClosed').checked = store.get('skipClosed', true);
+$('skipClosed').addEventListener('change', e => { store.set('skipClosed', e.target.checked); update(); });
+$('useGoogle').checked = store.get('useGoogle', true);
+$('useGoogle').addEventListener('change', e => { store.set('useGoogle', e.target.checked); loadShops(true); });
+$('refreshBtn').addEventListener('click', () => { closeSheets(); loadShops(true); });
+
+setMode(mode);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!window.isSecureContext) $('startHint').innerHTML = '<span class="warn">Needs HTTPS: location and compass won\'t work on this address.</span>';
+}
+</script>
+</body>
+</html>
