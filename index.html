@@ -164,24 +164,33 @@ const fmt = m => m < 1000 ? Math.round(m/5)*5 + ' m' : (m/1000).toFixed(m < 1000
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 /* ---------- data sources ---------- */
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-async function fromOSM(cat, p, radius){
-  const q = `[out:json][timeout:20];nwr["shop"~"${CATS[cat].osm}"](around:${radius},${p.lat},${p.lon});out center tags;`;
-  for (const url of OVERPASS){
+/* OSM data: a nightly snapshot of all Israeli smoke/liquor shops (built by a GitHub Action into shops.json).
+   Loaded once from this site, cached on the phone, filtered locally, so it doesn't depend on the flaky public Overpass servers. */
+const DATA_URLS = ['shops.json', 'https://raw.githubusercontent.com/jac-hack/smoke-shop-compass/main/shops.json'];
+let osmAll = null, osmUpdated = '';
+async function loadOSM(){
+  if (osmAll) return osmAll;
+  for (const url of DATA_URLS){
     try{
-      const r = await fetch(url, {method:'POST', body:'data='+encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+      const r = await fetch(url + '?d=' + new Date().toISOString().slice(0, 10));
       if (!r.ok) continue;
       const j = await r.json();
-      return j.elements.map(e => ({
-        id: 'osm'+e.type+e.id, cat, src: 'OSM',
-        lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon,
-        name: e.tags?.name || e.tags?.['name:he'] || e.tags?.['name:en'] || (cat==='smoke' ? 'Smoke shop' : 'Liquor store'),
-        addr: [e.tags?.['addr:street'], e.tags?.['addr:housenumber']].filter(Boolean).join(' '),
-        open: null
-      })).filter(s => s.lat != null);
+      osmAll = j.shops; osmUpdated = j.updated || '';
+      store.set('osmCache', j);
+      return osmAll;
     }catch(e){}
   }
+  const c = store.get('osmCache', null);          // offline / both failed: last good copy
+  if (c){ osmAll = c.shops; osmUpdated = c.updated + ' (cached)'; return osmAll; }
+  srcNote = 'Could not load the shop list.';
   return [];
+}
+async function fromOSM(cat){
+  const want = cat === 'smoke' ? 's' : 'l';
+  return (await loadOSM()).filter(r => r[1] === want).map(r => ({
+    id: 'osm' + r[0], cat, src: 'OSM', lat: r[2], lon: r[3],
+    name: r[4] || (cat === 'smoke' ? 'Smoke shop' : 'Liquor store'), addr: r[5] || '', open: null
+  }));
 }
 async function fromGoogle(cat, p){
   const key = store.get('gkey', '');
@@ -225,17 +234,13 @@ async function loadShops(force){
   if (!shops.length) $('name').textContent = 'Looking for shops…';
   const cats = mode === 'both' ? ['smoke', 'liquor'] : [mode];
   const p = {...me};
-  let all = [];
-  for (const radius of [3000, 10000, 30000]){
-    const res = await Promise.all(cats.flatMap(c => [fromOSM(c, p, radius), radius === 3000 ? fromGoogle(c, p) : Promise.resolve([])]));
-    all = all.concat(...res);
-    if (merge(all.slice()).length >= 3) break;
-  }
+  const res = await Promise.all(cats.flatMap(c => [fromOSM(c), fromGoogle(c, p)]));
+  const all = [].concat(...res);
   shops = merge(all);
   lastFetch = {...p, mode};
   fetching = false;
   const g = shops.filter(s => s.src === 'Google').length;
-  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.length - g} from OpenStreetMap. ${srcNote}`;
+  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.length - g} from OpenStreetMap${osmUpdated ? ' (list from ' + osmUpdated.slice(0, 10) + ')' : ''}. ${srcNote}`;
   update();
 }
 
