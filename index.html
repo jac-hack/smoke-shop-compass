@@ -54,6 +54,16 @@ input[type=text]{width:100%;height:46px;border-radius:12px;border:1px solid var(
 .tog input{width:22px;height:22px;accent-color:var(--acc)}
 .hint{font-size:13px;color:var(--dim);margin-top:8px}
 .warn{color:#ffb35c}
+.mine{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.mine h3{margin:0 0 8px;font-size:16px}
+.addrow{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:8px}
+.addrow select{height:46px;border-radius:12px;border:1px solid var(--line);background:#0f0f12;color:var(--ink);padding:0 10px;font-size:16px}
+.small{height:46px;border-radius:12px;background:#2b2b33;font-weight:650;width:100%}
+.mrow{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px}
+.mrow span.dot{flex:none}
+.mrow span:not(.dot){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrow button{width:36px;height:36px;border-radius:10px;background:#2b2b33;color:#ff6b6b}
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);background:#2b2b33;padding:10px 16px;border-radius:12px;font-weight:650;z-index:9;display:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -104,6 +114,7 @@ input[type=text]{width:100%;height:46px;border-radius:12px;border:1px solid var(
   <p class="hint" id="startHint"></p>
 </div>
 
+<div class="toast" id="toast"></div>
 <div class="sheet" id="listSheet">
   <h2>Nearby</h2>
   <div id="list"></div>
@@ -117,6 +128,15 @@ input[type=text]{width:100%;height:46px;border-radius:12px;border:1px solid var(
   <label for="gkey">Google Places API key (stays on this phone only)</label>
   <input type="text" id="gkey" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
   <p class="hint">Without a key, only OpenStreetMap is used. It's free, but Israeli shop coverage there is patchy.</p>
+  <div class="mine">
+    <h3>My shops (<span id="mineCount">0</span>)</h3>
+    <div class="addrow">
+      <input type="text" id="mineName" placeholder="Shop name" autocomplete="off">
+      <select id="mineCat"><option value="smoke">Smoke</option><option value="liquor">Liquor</option></select>
+    </div>
+    <button class="small" id="mineAdd">Save a shop where I'm standing</button>
+    <div id="mineList"></div>
+  </div>
   <p class="hint" id="srcInfo"></p>
   <button class="big" id="refreshBtn" style="width:100%;margin-top:14px">Refresh shops</button>
 </div>
@@ -242,7 +262,8 @@ async function fromGoogle(cat, p){
 function merge(list){
   const keep = [];
   // Google first so its open/closed info wins over OSM duplicates
-  list.sort((a, b) => (a.src === 'Google' ? 0 : 1) - (b.src === 'Google' ? 0 : 1));
+  const rank = x => x.src === 'Mine' ? 0 : x.src === 'Google' ? 1 : 2;
+  list.sort((a, b) => rank(a) - rank(b));
   for (const s of list){
     if (keep.some(k => k.id === s.id || dist(k, s) < 35)) continue;
     keep.push(s);
@@ -257,12 +278,12 @@ async function loadShops(force){
   const cats = mode === 'both' ? ['smoke', 'liquor'] : [mode];
   const p = {...me};
   const res = await Promise.all(cats.flatMap(c => [fromOSM(c), fromGoogle(c, p)]));
-  const all = [].concat(...res);
+  const all = [].concat(...res, myShops().filter(m => cats.includes(m.cat)));
   shops = merge(all);
   lastFetch = {...p, mode};
   fetching = false;
   const g = shops.filter(s => s.src === 'Google').length;
-  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.length - g} from OpenStreetMap${osmUpdated ? ' (list from ' + osmUpdated.slice(0, 10) + ')' : ''}. ${srcNote}`;
+  $('srcInfo').textContent = `${shops.length} shops loaded · ${g} from Google, ${shops.filter(x => x.src === 'Mine').length} yours, ${shops.length - g - shops.filter(x => x.src === 'Mine').length} from OpenStreetMap${osmUpdated ? ' (list from ' + osmUpdated.slice(0, 10) + ')' : ''}. ${srcNote}`;
   update();
 }
 
@@ -402,6 +423,38 @@ $('skipClosed').addEventListener('change', e => { store.set('skipClosed', e.targ
 $('useGoogle').checked = store.get('useGoogle', true);
 $('useGoogle').addEventListener('change', e => { store.set('useGoogle', e.target.checked); loadShops(true); });
 $('refreshBtn').addEventListener('click', () => { closeSheets(); loadShops(true); });
+
+/* ---------- my shops (stored on this phone) ---------- */
+function myShops(){ return store.get('mine', []).map(m => ({...m, src: 'Mine', open: null})); }
+function toast(t){ const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2500); }
+function renderMine(){
+  const list = store.get('mine', []);
+  $('mineCount').textContent = list.length;
+  $('mineList').innerHTML = list.map((m, i) => `<div class="mrow"><span class="dot" style="background:${CATS[m.cat].color}"></span><span>${esc(m.name)}${m.addr ? ' · ' + esc(m.addr) : ''}</span><button data-i="${i}" aria-label="Remove">✕</button></div>`).join('');
+}
+$('mineAdd').addEventListener('click', () => {
+  if (!me){ toast('No location yet'); return; }
+  const name = $('mineName').value.trim() || ($('mineCat').value === 'smoke' ? 'Smoke shop' : 'Liquor store');
+  const list = store.get('mine', []);
+  list.push({id: 'm' + Date.now(), cat: $('mineCat').value, lat: +me.lat.toFixed(6), lon: +me.lon.toFixed(6), name, addr: '', at: new Date().toISOString().slice(0, 10)});
+  store.set('mine', list); $('mineName').value = ''; renderMine(); toast('Saved: ' + name); loadShops(true);
+});
+$('mineList').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const list = store.get('mine', []); list.splice(+b.dataset.i, 1); store.set('mine', list); renderMine(); loadShops(true);
+});
+function importFromHash(){
+  if (!location.hash.startsWith('#add=')) return;
+  try{
+    const b64 = location.hash.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+    const rows = JSON.parse(decodeURIComponent(escape(atob(b64))));
+    const list = store.get('mine', []); let n = 0;
+    for (const r of rows){ if (!list.some(m => m.id === r.id)){ list.push(r); n++; } }
+    store.set('mine', list); toast(`Added ${n} shop${n === 1 ? '' : 's'} to My shops`);
+  }catch(e){ toast('Import link was broken'); }
+  history.replaceState(null, '', location.pathname);
+}
+importFromHash(); renderMine();
 
 setMode(mode);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
